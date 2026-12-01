@@ -462,6 +462,21 @@ export default function HomeClient({
         return () => window.removeEventListener("resize", updatePopularButtons);
     }, [popularItems]);
 
+    // When search mode exits, the Popular carousel re-mounts (search
+    // hides it entirely) with its scroll position back at 0 — but the
+    // arrow state still holds whatever it was before the search, so
+    // the arrows freeze at the pre-search state instead of matching
+    // the row's real position. Re-sync from the actual scroll
+    // position whenever search clears, and reset the row to the
+    // start so left-disabled / right-enabled is always correct.
+    useEffect(() => {
+        if (isSearching) return;
+        const el = popularRef.current;
+        if (!el) return;
+        el.scrollLeft = 0;
+        updatePopularButtons();
+    }, [isSearching]);
+
     const scrollPopular = (direction: 1 | -1) => {
         popularRef.current?.scrollBy({
             left: direction * 272,
