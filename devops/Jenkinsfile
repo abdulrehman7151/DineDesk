@@ -26,6 +26,13 @@ pipeline {
         // Minikube on this host: Jenkins runs `minikube image load` so the
         // cluster uses the locally built image (no registry pull needed).
         BASE_URL   = "http://localhost:30000"
+        // Build-time only: `next build` collects page data for every route,
+        // and routes importing lib/prisma.ts do `new URL(DATABASE_URL)` at
+        // module load. Without this, the build fails with
+        // "TypeError: Invalid URL" (DATABASE_URL undefined). This dummy is
+        // NEVER used at runtime — the real DATABASE_URL comes from the
+        // Kubernetes Secret at deploy time.
+        DATABASE_URL = "mysql://dinedesk:dummy@localhost:3306/dinedesk"
     }
 
     stages {
