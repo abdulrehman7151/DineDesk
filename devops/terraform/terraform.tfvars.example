@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars and fill in YOUR values. Never commit terraform.tfvars.
+aws_region    = "us-east-1"
+instance_type = "m7i-flex.large"   # live host — 2 vCPU, 8 GB RAM, 30 GB gp3
+key_name      = "dinedesk-devops-key"   # key pair name in AWS Console (EC2 > Key Pairs)
+my_ip         = "0.0.0.0/0"             # demo only; set to "<your-ip>/32" if you can

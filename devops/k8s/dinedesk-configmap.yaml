@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dinedesk-config
+  namespace: dinedesk
+data:
+  NODE_ENV: "production"
+  PORT: "3000"
+  # DATABASE_URL is built in the Deployment from the mysql-secret values
+  # (host mysql, database dinedesk) — see dinedesk-deployment.yaml.

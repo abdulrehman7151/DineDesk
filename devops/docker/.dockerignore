@@ -1,0 +1,15 @@
+node_modules
+.next
+.git
+.gitignore
+*.pem
+.env
+.env.*
+terraform/
+ansible/
+k8s/
+monitoring/
+selenium/
+docs/
+*.tfstate
+*.md

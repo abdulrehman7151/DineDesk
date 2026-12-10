@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars and fill in YOUR values. Never commit terraform.tfvars.
+# Where each value comes from is in docs/ORACLE-SETUP.md — all of them are
+# copied from the Oracle Cloud Console (Profile / Identity pages) or from
+# the API key you generated. Nothing here is a real value; the ocid:… below
+# are placeholders in the right shape.
+tenancy_ocid         = "ocid1.tenancy.oc1..PLACEHOLDER"
+user_ocid            = "ocid1.user.oc1..PLACEHOLDER"
+fingerprint          = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
+private_key_path     = "C:/Users/<you>/.oci/oci-api-key.pem"
+region               = "ap-mumbai-1"
+compartment_ocid     = "ocid1.compartment.oc1..PLACEHOLDER"
+ssh_public_key_path  = "C:/Users/<you>/.ssh/dinedesk-devops-key.pub"
+ssh_private_key_path = "C:/Users/<you>/.ssh/dinedesk-devops-key"
+project              = "dinedesk-devops"
+my_ip                = "0.0.0.0/0" # demo only; set to "<your-ip>/32" if you can

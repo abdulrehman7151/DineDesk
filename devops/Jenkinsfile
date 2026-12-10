@@ -1,0 +1,152 @@
+// DineDesk — full CI/CD pipeline (declarative).
+// Runs on the AWS host Jenkins installed by ansible/site.yml.
+// Required Jenkins credentials (Manage Jenkins > Credentials — create them,
+// never put values in this file):
+//   dockerhub-creds  (username + password, Docker Hub)
+//   mysql-password   (secret text — MySQL app password)
+//   jwt-secret       (secret text)
+//   sonar-token      (secret text — SonarQube user token)
+// Required Jenkins plugins: Pipeline, Git, Docker Pipeline, SonarQube
+// Scanner, HTML Publisher (optional, for the Selenium report).
+// SonarQube server must be configured in Jenkins as "SonarQube"
+// (http://localhost:9000 on the AWS host).
+pipeline {
+    agent any
+
+    environment {
+        IMAGE_NAME = "dinedesk"
+        IMAGE_TAG  = "${env.BUILD_NUMBER}"
+        // Minikube on this host: Jenkins runs `minikube image load` so the
+        // cluster uses the locally built image (no registry pull needed).
+        BASE_URL   = "http://localhost:30000"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                sh 'git log --oneline -3'
+            }
+        }
+
+        stage('Install & Build') {
+            steps {
+                sh 'node --version && npm --version'
+                sh 'npm ci'
+                sh 'npm run build'
+            }
+        }
+
+        stage('Unit / Lint Test') {
+            steps {
+                sh 'npm run lint'
+                // DineDesk has no unit-test suite yet; the build + lint above
+                // are the automated gate. Add `npm test` here when tests exist.
+            }
+        }
+
+        stage('SonarQube Scan (Bonus)') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh 'npx sonar-scanner -Dsonar.login=$SONAR_AUTH_TOKEN'
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Trivy FS Scan (Bonus)') {
+            steps {
+                sh 'trivy fs --severity HIGH,CRITICAL --exit-code 1 .'
+            }
+        }
+
+        stage('Docker Build & Push') {
+            steps {
+                script {
+                    docker.withRegistry('https://index.docker.io/v1/', 'dockerhub-creds') {
+                        def img = docker.build("${IMAGE_NAME}:${IMAGE_TAG}", "-f docker/Dockerfile .")
+                        img.push()
+                        img.push('latest')
+                    }
+                }
+            }
+        }
+
+        stage('Trivy Image Scan (Bonus)') {
+            steps {
+                sh "trivy image --severity HIGH,CRITICAL --exit-code 1 ${IMAGE_NAME}:${IMAGE_TAG}"
+            }
+        }
+
+        stage('Deploy to Minikube') {
+            steps {
+                withCredentials([
+                    string(credentialsId: 'mysql-password', variable: 'MYSQL_PASSWORD'),
+                    string(credentialsId: 'jwt-secret', variable: 'JWT_SECRET')
+                ]) {
+                    sh '''
+                        set -e
+                        # Build with the host Docker, then load the image into
+                        # Minikube (no minikube docker-env needed — that only
+                        # works for the user who started Minikube).
+                        docker build -f docker/Dockerfile -t dinedesk:latest .
+                        minikube image load dinedesk:latest
+                        kubectl -n dinedesk create secret generic mysql-secret \
+                          --from-literal=mysql-root-password="$MYSQL_PASSWORD" \
+                          --from-literal=mysql-password="$MYSQL_PASSWORD" \
+                          --from-literal=mysql-database=dinedesk \
+                          --from-literal=mysql-user=dinedesk \
+                          --dry-run=client -o yaml | kubectl apply -f -
+                        kubectl -n dinedesk create secret generic dinedesk-secret \
+                          --from-literal=jwt-secret="$JWT_SECRET" \
+                          --from-literal=database-url="mysql://dinedesk:$MYSQL_PASSWORD@mysql:3306/dinedesk" \
+                          --dry-run=client -o yaml | kubectl apply -f -
+                        kubectl apply -k k8s/
+                        kubectl -n dinedesk rollout status deployment/dinedesk --timeout=300s
+                        kubectl -n dinedesk rollout status deployment/mysql --timeout=300s
+                    '''
+                }
+            }
+        }
+
+        stage('Selenium Tests') {
+            steps {
+                sh '''
+                    python3 -m pip install -r selenium/requirements.txt
+                    BASE_URL=http://$(minikube ip):30000 python3 -m pytest selenium/ -v --junitxml=selenium-report.xml
+                '''
+            }
+        }
+
+        stage('Post-Deploy Smoke Test') {
+            steps {
+                sh '''
+                    sleep 10
+                    curl -f -s http://$(minikube ip):30000/ | grep -i "DineDesk"
+                    kubectl -n dinedesk get pods,svc
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true, testResults: 'selenium-report.xml'
+            archiveArtifacts artifacts: 'selenium-report.xml', allowEmptyArchive: true
+            sh 'kubectl -n dinedesk get pods,svc || true'
+        }
+        success {
+            echo 'DineDesk deployed successfully: http://<AWS-IP>:30000'
+        }
+        failure {
+            echo 'Pipeline failed — check the failed stage console output.'
+        }
+    }
+}

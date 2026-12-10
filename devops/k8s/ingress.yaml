@@ -1,0 +1,23 @@
+# Optional — only used if the Minikube ingress addon is enabled (Ansible does it).
+# Access via http://dinedesk.local after adding "<minikube-ip> dinedesk.local"
+# to the Windows hosts file. The NodePort service (30000) is the main demo path.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dinedesk
+  namespace: dinedesk
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: dinedesk.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dinedesk
+                port:
+                  number: 3000

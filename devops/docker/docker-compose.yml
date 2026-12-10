@@ -1,0 +1,54 @@
+# Local test only (your Windows laptop with Docker Desktop) — NOT the
+# production path. Production runs the same image on Minikube via k8s/.
+# Usage: docker compose -f docker/docker-compose.yml up --build
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: dinedesk-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword}
+      MYSQL_DATABASE: dinedesk
+      MYSQL_USER: dinedesk
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dinedeskpassword}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: dinedesk-app
+    environment:
+      DATABASE_URL: mysql://dinedesk:${MYSQL_PASSWORD:-dinedeskpassword}@mysql:3306/dinedesk
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      # Optional (image upload / password reset only):
+      # CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+      # EMAIL_USER, EMAIL_PASS
+    ports:
+      - "3000:3000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: sh -c "npx prisma migrate deploy && npm start"
+
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: dinedesk-phpmyadmin
+    environment:
+      PMA_HOST: mysql
+    ports:
+      - "8081:80"
+    depends_on:
+      - mysql
+    profiles:
+      - tools
+
+volumes:
+  mysql-data:

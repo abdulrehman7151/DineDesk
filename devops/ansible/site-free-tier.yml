@@ -1,0 +1,218 @@
+---
+# Ansible — FREE TIER variant: configure Minikube on a t3.micro (1 GB RAM).
+# Run: ansible-playbook -i inventory.ini site-free-tier.yml
+# Based on site.yml, slimmed for 1 GB RAM. Differences from site.yml:
+#   - Minikube: --cpus=1 --memory=700 --disk-size=10g (was 3 CPU / 12288 MB / 30g)
+#   - Jenkins: JAVA_OPTS -Xms256m -Xmx512m (was the Jenkins default ~2 GB heap)
+#   - NO SonarQube container (it needs ~2 GB RAM on its own — see docs/FREE-TIER.md)
+#   - NO ingress addon (saves ~100 MB; the demo uses NodePort 30000 instead)
+#   - 2 GB swap file added — without it, the OOM killer will kill MySQL/Jenkins
+#   - Jenkins is STOPPED before Minikube starts: the two must never run together
+#     on 1 GB. See docs/FREE-TIER.md for the sequential run order.
+# Target: Ubuntu 26.04 LTS (Resolute Raccoon), user `ubuntu`, run as root via become.
+# 26.04 notes: cgroup v2 only — the Docker driver handles this, no extra
+# config is needed. Jenkins LTS requires Java 21, so openjdk-21-jdk-headless
+# is installed below (Java 17 is no longer supported by Jenkins).
+- name: Configure Minikube host for DineDesk DevOps (FREE TIER, t3.micro)
+  hosts: minikube
+  become: true
+  vars:
+    kubectl_version: "v1.30.0"
+    minikube_cpus: "1"
+    minikube_memory: "700"   # MB — the whole Minikube node, kube-system included
+    minikube_disk: "10g"
+    node_version: "20"
+    jenkins_port: 8080
+    jenkins_java_opts: "-Djava.awt.headless=true -Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages (trimmed — no socat, no extra tools)
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+          - git
+          - python3
+          - python3-pip
+          - unzip
+          - conntrack
+        state: present
+
+    - name: Create a 2 GB swap file (OOM safety net on 1 GB RAM)
+      ansible.builtin.shell: |
+        if ! swapon --show | grep -q /swapfile; then
+          fallocate -l 2G /swapfile
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
+        fi
+      args:
+        executable: /bin/bash
+        creates: /swapfile
+
+    - name: Tune swappiness so swap is a last resort, not the default
+      ansible.builtin.sysctl:
+        name: vm.swappiness
+        value: "10"
+        state: present
+        reload: true
+
+    - name: Install Java 21 (required by Jenkins — Jenkins LTS no longer supports Java 17)
+      ansible.builtin.apt:
+        name: openjdk-21-jdk-headless
+        state: present
+
+    - name: Add Docker GPG key
+      ansible.builtin.apt_key:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        state: present
+
+    - name: Add Docker apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        state: present
+
+    - name: Install Docker Engine
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+        state: present
+        update_cache: true
+
+    - name: Add ubuntu user to the docker group
+      ansible.builtin.user:
+        name: ubuntu
+        groups: docker
+        append: true
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Install kubectl
+      ansible.builtin.get_url:
+        url: "https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/amd64/kubectl"
+        dest: /usr/local/bin/kubectl
+        mode: "0755"
+
+    - name: Install Minikube
+      ansible.builtin.get_url:
+        url: https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
+        dest: /usr/local/bin/minikube
+        mode: "0755"
+
+    - name: Install Node.js 20 (for the Jenkins build stage)
+      ansible.builtin.shell: |
+        curl -fsSL https://deb.nodesource.com/setup_{{ node_version }}.x | bash -
+        apt-get install -y nodejs
+      args:
+        creates: /usr/bin/node
+
+    - name: Install Trivy (container/image vulnerability scanner)
+      ansible.builtin.shell: |
+        curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+      args:
+        creates: /usr/local/bin/trivy
+
+    - name: Install Google Chrome (headless, for Selenium)
+      ansible.builtin.shell: |
+        curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg
+        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list
+        apt-get update && apt-get install -y google-chrome-stable
+      args:
+        creates: /usr/bin/google-chrome
+
+    - name: Add Jenkins GPG key
+      ansible.builtin.apt_key:
+        url: https://pkg.jenkins.io/debian-stable/jenkins.io-2023.key
+        state: present
+
+    - name: Add Jenkins apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb https://pkg.jenkins.io/debian-stable binary/"
+        state: present
+
+    - name: Install Jenkins
+      ansible.builtin.apt:
+        name: jenkins
+        state: present
+        update_cache: true
+
+    - name: Cap Jenkins heap at 512 MB (default would try for ~2 GB and OOM)
+      ansible.builtin.lineinfile:
+        path: /etc/default/jenkins
+        regexp: '^JAVA_OPTS='
+        line: 'JAVA_OPTS="{{ jenkins_java_opts }}"'
+        state: present
+      notify: Restart Jenkins
+
+    - name: Add jenkins user to the docker group (so pipelines can run Docker)
+      ansible.builtin.user:
+        name: jenkins
+        groups: docker
+        append: true
+
+    - name: Enable and start Jenkins (for the build phase only)
+      ansible.builtin.systemd:
+        name: jenkins
+        enabled: true
+        state: started
+
+    # NOTE: no SonarQube container here on purpose. sonarqube:lts-community
+    # runs Elasticsearch and needs ~2 GB RAM by itself — more than the whole
+    # t3.micro has. The bonus scan in this variant is Trivy only (see
+    # docs/FREE-TIER.md); SonarQube can be run as a SonarCloud free scan
+    # from the Jenkins pipeline instead of a local container.
+
+    - name: Stop Jenkins before Minikube starts (they must never run together on 1 GB)
+      ansible.builtin.systemd:
+        name: jenkins
+        state: stopped
+
+    - name: Start Minikube with the Docker driver (low-memory flags)
+      ansible.builtin.shell: |
+        sudo -u ubuntu minikube start --driver=docker \
+          --cpus={{ minikube_cpus }} --memory={{ minikube_memory }} --disk-size={{ minikube_disk }}
+      args:
+        executable: /bin/bash
+        creates: /home/ubuntu/.minikube/profiles/minikube/config.json
+
+    - name: Enable only the metrics-server addon (ingress skipped to save ~100 MB)
+      ansible.builtin.shell: |
+        sudo -u ubuntu minikube addons enable metrics-server
+      args:
+        executable: /bin/bash
+      changed_when: false
+      ignore_errors: true
+
+    - name: Verify the cluster
+      ansible.builtin.shell: sudo -u ubuntu kubectl get nodes
+      register: kubectl_nodes
+      changed_when: false
+
+    - name: Show cluster status
+      ansible.builtin.debug:
+        msg: "{{ kubectl_nodes.stdout_lines }}"
+
+    - name: Remind that Jenkins is stopped (start it only after `minikube stop`)
+      ansible.builtin.debug:
+        msg: "Free Tier mode: Jenkins is STOPPED and Minikube is RUNNING. To run a pipeline: minikube stop, then sudo systemctl start jenkins. To deploy/serve: sudo systemctl stop jenkins, then minikube start. See docs/FREE-TIER.md."
+
+  handlers:
+    - name: Restart Jenkins
+      ansible.builtin.systemd:
+        name: jenkins
+        state: restarted

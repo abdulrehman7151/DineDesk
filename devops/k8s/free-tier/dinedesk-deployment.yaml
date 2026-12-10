@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dinedesk
+  namespace: dinedesk
+  labels:
+    app: dinedesk
+    tier: app
+spec:
+  replicas: 1   # Free Tier: 1 replica, not 2 — a second pod does not fit in 700 MB
+  selector:
+    matchLabels:
+      app: dinedesk
+  template:
+    metadata:
+      labels:
+        app: dinedesk
+        tier: app
+    spec:
+      # Apply Prisma migrations before the app starts serving traffic.
+      initContainers:
+        - name: prisma-migrate
+          image: dinedesk:latest
+          imagePullPolicy: Never   # Minikube-local image built by Jenkins
+          command: ["npx", "prisma", "migrate", "deploy"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: dinedesk-secret
+                  key: database-url
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+      containers:
+        - name: dinedesk
+          image: dinedesk:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 3000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: dinedesk-secret
+                  key: database-url
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: dinedesk-secret
+                  key: jwt-secret
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "3000"
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=256"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 90
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 45
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "384Mi"
+              cpu: "250m"

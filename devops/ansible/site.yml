@@ -1,0 +1,200 @@
+---
+# Ansible — configure Minikube (+ Jenkins, Docker, SonarQube) on the EC2 host.
+# Run: ansible-playbook -i inventory.ini site.yml
+# Idempotent: re-running it changes nothing if everything is already installed.
+# Target: Ubuntu 26.04 LTS (Resolute Raccoon), user `ubuntu`, run as root via become.
+# 26.04 notes: cgroup v2 only (no cgroup v1) — the Docker driver handles
+# this, no extra config is needed. The Docker apt repo below uses
+# ansible_distribution_release, which resolves to `resolute` on 26.04.
+# Jenkins LTS requires Java 21 (Java 17 is no longer supported), so this
+# playbook installs openjdk-21-jdk.
+- name: Configure Minikube host for DineDesk DevOps
+  hosts: minikube
+  become: true
+  vars:
+    kubectl_version: "v1.30.0"
+    minikube_cpus: "2"
+    minikube_memory: "4096"   # MB — leaves ~4 GB for Jenkins + SonarQube on m7i-flex.large (2 vCPU, 8 GB total)
+    minikube_disk: "30g"
+    node_version: "20"
+    jenkins_port: 8080
+    sonarqube_port: 9000
+
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+          - git
+          - python3
+          - python3-pip
+          - unzip
+          - conntrack
+          - socat
+        state: present
+
+    - name: Install Java 21 (required by Jenkins and SonarQube — Jenkins LTS no longer supports Java 17)
+      ansible.builtin.apt:
+        name: openjdk-21-jdk
+        state: present
+
+    # apt-key was removed in Ubuntu 24.04+ (gone in 26.04): use gpg --dearmor.
+    - name: Add Docker GPG key
+      ansible.builtin.shell: |
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
+      args:
+        creates: /usr/share/keyrings/docker-archive-keyring.gpg
+
+    - name: Add Docker apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch=amd64 signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        state: present
+
+    - name: Install Docker Engine
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+        state: present
+        update_cache: true
+
+    - name: Add ubuntu user to the docker group
+      ansible.builtin.user:
+        name: ubuntu
+        groups: docker
+        append: true
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Install kubectl
+      ansible.builtin.get_url:
+        url: "https://dl.k8s.io/release/{{ kubectl_version }}/bin/linux/amd64/kubectl"
+        dest: /usr/local/bin/kubectl
+        mode: "0755"
+
+    - name: Install Minikube
+      ansible.builtin.get_url:
+        url: https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
+        dest: /usr/local/bin/minikube
+        mode: "0755"
+
+    - name: Install Node.js 20 (for the Jenkins build stage)
+      ansible.builtin.shell: |
+        curl -fsSL https://deb.nodesource.com/setup_{{ node_version }}.x | bash -
+        apt-get install -y nodejs
+      args:
+        creates: /usr/bin/node
+
+    - name: Install Trivy (container/image vulnerability scanner)
+      ansible.builtin.shell: |
+        curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+      args:
+        creates: /usr/local/bin/trivy
+
+    - name: Install Google Chrome (headless, for Selenium)
+      ansible.builtin.shell: |
+        curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg
+        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list
+        apt-get update && apt-get install -y google-chrome-stable
+      args:
+        creates: /usr/bin/google-chrome
+
+    # Jenkins rotated its signing key in Dec 2025: the 2023 key expired
+    # 2026-03-26. Current LTS key is jenkins.io-2026.key (7198F4B714ABFC68).
+    - name: Add Jenkins GPG key
+      ansible.builtin.shell: |
+        rm -f /usr/share/keyrings/jenkins-keyring.gpg
+        curl -fsSL https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key | gpg --dearmor -o /usr/share/keyrings/jenkins-keyring.gpg
+      args:
+        executable: /bin/bash
+
+    - name: Add Jenkins apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/jenkins-keyring.gpg] https://pkg.jenkins.io/debian-stable binary/"
+        state: present
+
+    - name: Install Jenkins
+      ansible.builtin.apt:
+        name: jenkins
+        state: present
+        update_cache: true
+
+    - name: Add jenkins user to the docker group (so pipelines can run Docker)
+      ansible.builtin.user:
+        name: jenkins
+        groups: docker
+        append: true
+
+    - name: Enable and start Jenkins
+      ansible.builtin.systemd:
+        name: jenkins
+        enabled: true
+        state: started
+
+    - name: Allow Jenkins to run kubectl/minikube as ubuntu (kubeconfig copy)
+      ansible.builtin.shell: |
+        mkdir -p /var/lib/jenkins/.kube /var/lib/jenkins/.minikube
+        cp -r /home/ubuntu/.kube/* /var/lib/jenkins/.kube/ 2>/dev/null || true
+        cp -r /home/ubuntu/.minikube/* /var/lib/jenkins/.minikube/ 2>/dev/null || true
+        chown -R jenkins:jenkins /var/lib/jenkins/.kube /var/lib/jenkins/.minikube
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    # SKIPPED for the 2h sprint (10 Dec 2026 live run): SonarQube container
+    # needs ~2 GB RAM and the community.docker collection is not installed;
+    # security is covered by Trivy only. Original task kept below, disabled.
+    # - name: Run SonarQube (community) in Docker for the bonus security scan
+    #   community.docker.docker_container:
+    #     name: sonarqube
+    #     image: sonarqube:lts-community
+    #     state: started
+    #     restart_policy: unless-stopped
+    #     ports:
+    #       - "{{ sonarqube_port }}:9000"
+    #   ignore_errors: true  # SonarQube needs ~2 GB RAM; if it fails to start, Jenkins still works
+
+    - name: Start Minikube with the Docker driver
+      ansible.builtin.shell: |
+        sudo -u ubuntu minikube start --driver=docker \
+          --cpus={{ minikube_cpus }} --memory={{ minikube_memory }} --disk-size={{ minikube_disk }}
+      args:
+        executable: /bin/bash
+        creates: /home/ubuntu/.minikube/profiles/minikube/config.json
+
+    - name: Enable Minikube addons (ingress, metrics-server)
+      ansible.builtin.shell: |
+        sudo -u ubuntu minikube addons enable ingress
+        sudo -u ubuntu minikube addons enable metrics-server
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Verify the cluster
+      ansible.builtin.shell: sudo -u ubuntu kubectl get nodes
+      register: kubectl_nodes
+      changed_when: false
+
+    - name: Show cluster status
+      ansible.builtin.debug:
+        msg: "{{ kubectl_nodes.stdout_lines }}"
+
+  handlers:
+    - name: Restart Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted

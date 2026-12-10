@@ -1,0 +1,83 @@
+# Free Tier K8s manifests — use these INSTEAD of the standard ones on t3.micro
+#
+# Apply order (only after Jenkins is stopped and Minikube is running):
+#   kubectl apply -f k8s/namespace.yaml
+#   kubectl apply -f k8s/mysql-secret.yaml k8s/mysql-pvc.yaml
+#   kubectl apply -f k8s/free-tier/mysql-deployment.yaml
+#   kubectl apply -f k8s/dinedesk-secret.yaml k8s/dinedesk-configmap.yaml
+#   kubectl apply -f k8s/free-tier/dinedesk-deployment.yaml
+#   kubectl apply -f k8s/dinedesk-service.yaml
+# (Or: kubectl apply -f k8s/ --recursive, then replace the two Deployments
+#  with these files — kubectl apply -f k8s/free-tier/ overwrites them.)
+#
+# Differences from the standard manifests:
+#   - MySQL: 1 replica, innodb-buffer-pool-size=128M, requests 128Mi / limits 256Mi
+#     (standard: requests 512Mi / limits 1Gi — more than Minikube has spare)
+#   - DineDesk: 1 replica (was 2), NODE_OPTIONS=--max-old-space-size=256,
+#     requests 128Mi / limits 384Mi (was 512Mi / 1Gi)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: dinedesk
+  labels:
+    app: mysql
+    tier: database
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+        tier: database
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          args:
+            - --innodb-buffer-pool-size=128M
+            - --innodb-log-file-size=16M
+            - --innodb-buffer-pool-instances=1
+            - --performance-schema=OFF
+            - --skip-host-cache
+            - --skip-name-resolve
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: mysql-root-password
+            - name: MYSQL_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: mysql-database
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: mysql-user
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: mysql-password
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+      volumes:
+        - name: mysql-data
+          persistentVolumeClaim:
+            claimName: mysql-pvc

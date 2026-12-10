@@ -1,0 +1,11 @@
+# Copy to inventory.ini and replace <OCI-PUBLIC-IP> with the Terraform output.
+# The host is the Oracle Cloud Always Free instance from terraform-oci/
+# (VM.Standard.A1.Flex, Ubuntu 22.04, SSH user `ubuntu` — the same user
+# as the old AWS EC2 host, so the playbook is unchanged).
+# Never commit inventory.ini if it contains a real IP you want private
+# (an IP alone is not a secret, but keep the file out of the demo repo anyway).
+[minikube]
+devops-host ansible_host=<OCI-PUBLIC-IP> ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/dinedesk-devops-key
+
+[minikube:vars]
+ansible_python_interpreter=/usr/bin/python3

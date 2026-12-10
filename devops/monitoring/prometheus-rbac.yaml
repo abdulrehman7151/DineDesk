@@ -1,0 +1,41 @@
+# RBAC so in-cluster Prometheus (ServiceAccount monitoring:default) can
+# (a) discover nodes for the kubelet/cAdvisor scrape job and
+# (b) read the kubelet /metrics/cadvisor endpoint.
+# Added 2026-12-10 to fix the Grafana "No data" panels.
+# NOTE: do NOT re-apply monitoring/prometheus-k8s.yaml as a whole after
+# the live Grafana password was changed with `kubectl set env` — re-applying
+# it would reset GF_SECURITY_ADMIN_PASSWORD to the placeholder.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: prometheus-node-discovery
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/metrics]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-node-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: prometheus-node-discovery
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: prometheus-kubelet-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kubelet-api-admin
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: monitoring

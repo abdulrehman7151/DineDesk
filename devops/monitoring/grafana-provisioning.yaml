@@ -1,0 +1,86 @@
+# Grafana datasource + dashboard provisioning (mounted into the Grafana pod
+# by monitoring/prometheus-k8s.yaml). Prometheus is the only datasource.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: monitoring
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.monitoring.svc.cluster.local:9090
+        isDefault: true
+        editable: true
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: dinedesk
+        orgId: 1
+        folder: ""
+        type: file
+        disableDeletion: false
+        updateIntervalSeconds: 10
+        options:
+          path: /etc/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: monitoring
+data:
+  dinedesk-overview.json: |
+    {
+      "title": "DineDesk Overview",
+      "uid": "dinedesk-overview",
+      "tags": ["dinedesk", "devops"],
+      "timezone": "browser",
+      "panels": [
+        {
+          "id": 1,
+          "title": "DineDesk Pods Running",
+          "type": "stat",
+          "datasource": "Prometheus",
+          "targets": [
+            { "expr": "count(kube_pod_info{namespace=\"dinedesk\", pod=~\"dinedesk-.*\"})" }
+          ],
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+        },
+        {
+          "id": 2,
+          "title": "MySQL Pod Running",
+          "type": "stat",
+          "datasource": "Prometheus",
+          "targets": [
+            { "expr": "count(kube_pod_info{namespace=\"dinedesk\", pod=~\"mysql-.*\"})" }
+          ],
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+        },
+        {
+          "id": 3,
+          "title": "Container CPU (DineDesk namespace)",
+          "type": "timeseries",
+          "datasource": "Prometheus",
+          "targets": [
+            { "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"dinedesk\"}[5m])) by (pod)" }
+          ],
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
+        },
+        {
+          "id": 4,
+          "title": "Container Memory (DineDesk namespace)",
+          "type": "timeseries",
+          "datasource": "Prometheus",
+          "targets": [
+            { "expr": "sum(container_memory_usage_bytes{namespace=\"dinedesk\"}) by (pod)" }
+          ],
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+        }
+      ],
+      "schemaVersion": 39,
+      "version": 1
+    }

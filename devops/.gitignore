@@ -1,0 +1,19 @@
+# Secrets — never commit these
+*.pem
+*.key
+.env
+.env.*
+terraform.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+# Build / local artefacts
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+selenium/.pytest_cache/
+*.log
+.DS_Store
+Thumbs.db
