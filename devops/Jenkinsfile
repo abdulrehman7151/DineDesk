@@ -13,6 +13,13 @@
 pipeline {
     agent any
 
+    // Poll GitHub every 5 minutes; build automatically when a new commit
+    // lands on main. Matches the Poll SCM setting on the Jenkins job
+    // (H/5 * * * *), so the trigger survives a job re-creation.
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
+
     environment {
         IMAGE_NAME = "dinedesk"
         IMAGE_TAG  = "${env.BUILD_NUMBER}"
