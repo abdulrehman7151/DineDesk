@@ -6,7 +6,7 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "DineDesk | Restaurant management, made simple and easy",
+  title: "DineDesk | Restaurant management, made simple and easy!",
   description:
     "Manage your restaurant menu, tables, QR orders, kitchen workflow, staff, and sales in one simple workspace.",
 };
