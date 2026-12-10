@@ -121,11 +121,23 @@ pipeline {
 
         stage('Docker Build & Push') {
             steps {
-                script {
-                    docker.withRegistry('https://index.docker.io/v1/', 'dockerhub-creds') {
-                        def img = docker.build("${IMAGE_NAME}:${IMAGE_TAG}", "-f docker/Dockerfile .")
-                        img.push()
-                        img.push('latest')
+                // Non-blocking: there is no Docker Hub account and no
+                // 'dockerhub-creds' credential in Jenkins (build #10:
+                // "Could not find credentials matching dockerhub-creds").
+                // The push to Docker Hub is optional — the Deploy stage
+                // below rebuilds the image locally and loads it into
+                // Minikube with `minikube image load`, so the site still
+                // gets the new code without Docker Hub. Recorded UNSTABLE
+                // at worst; does not block the deploy. Add a Docker Hub
+                // credential named 'dockerhub-creds' in Jenkins to make
+                // this stage push for real.
+                catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+                    script {
+                        docker.withRegistry('https://index.docker.io/v1/', 'dockerhub-creds') {
+                            def img = docker.build("${IMAGE_NAME}:${IMAGE_TAG}", "-f docker/Dockerfile .")
+                            img.push()
+                            img.push('latest')
+                        }
                     }
                 }
             }
