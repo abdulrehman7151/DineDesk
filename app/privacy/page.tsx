@@ -72,11 +72,10 @@ export default function PrivacyPage() {
         <section className="mt-10">
           <h2 className="text-xl font-bold">2. Payments</h2>
           <p className="mt-3 leading-relaxed text-ink-soft">
-            Card payments are processed by our payment providers: Paddle for
-            international customers and SafePay for customers in Pakistan. When you
-            pay, your card details go directly to the payment provider. DineDesk
-            never sees, collects, or stores your card numbers. The payment providers
-            handle your payment information under their own privacy policies.
+            Card payments are processed by Paddle. When you pay, your card details
+            go directly to Paddle. DineDesk never sees, collects, or stores your
+            card numbers. Paddle handles your payment information under its own
+            privacy policy.
           </p>
         </section>
 
